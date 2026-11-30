@@ -1,0 +1,174 @@
+name: Synligt draft
+
+on:
+  workflow_call:
+    inputs:
+      pull_request:
+        description: Pull request number for a manual run
+        type: string
+        required: false
+
+jobs:
+  draft:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Draft a Bluesky post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pull_request }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+
+          const endpoint = "https://synligt-api.fly.dev";
+          const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+          const repository = event.repository;
+          const base = repository.default_branch;
+          const api = `https://api.github.com/repos/${repository.full_name}`;
+          const isSha = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+
+          async function github(path) {
+            const response = await fetch(`${api}${path}`, {
+              headers: {
+                authorization: `Bearer ${process.env.GH_TOKEN}`,
+                accept: "application/vnd.github+json",
+              },
+              redirect: "error",
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!response.ok) throw new Error(`GitHub request failed (HTTP ${response.status}).`);
+            return response.json();
+          }
+
+          async function oidc() {
+            const url = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            url.searchParams.set("audience", "synligt-draft-pilot");
+            const response = await fetch(url, {
+              headers: { authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
+              redirect: "error",
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok) throw new Error("GitHub did not issue a workflow identity token.");
+            return (await response.json()).value;
+          }
+
+          async function pushPullRequests() {
+            if (event.deleted || !isSha(event.after) || !event.commits?.length) return [];
+            const commits = new Set(event.commits.map(({ id }) => id).filter(isSha));
+            commits.add(event.after);
+            if (commits.size > 100) {
+              throw new Error("This push contains over 100 commits. Use Run workflow to choose a merged PR.");
+            }
+            const prs = new Set();
+            for (const sha of commits) {
+              const candidates = await github(`/commits/${sha}/pulls?per_page=100`);
+              for (const pr of candidates) {
+                if (pr.merged_at && pr.base.ref === base && commits.has(pr.merge_commit_sha)) {
+                  prs.add(pr.number);
+                }
+              }
+            }
+            return [...prs].sort((a, b) => a - b);
+          }
+
+          async function changedPaths(pr) {
+            if (!Number.isInteger(pr.changed_files) || pr.changed_files < 1 || pr.changed_files >= 3000) return [];
+            const paths = [];
+            for (let page = 1; paths.length < pr.changed_files; page++) {
+              const files = await github(`/pulls/${pr.number}/files?per_page=100&page=${page}`);
+              paths.push(...files.map(({ filename }) => filename));
+              if (files.length < 100) break;
+            }
+            return paths.length === pr.changed_files ? paths : [];
+          }
+
+          async function summary(markdown) {
+            await appendFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n\n`);
+          }
+
+          async function main() {
+            let prs;
+            if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+              if (!/^[1-9]\d{0,9}$/.test(process.env.PR_NUMBER)) {
+                throw new Error("Enter a positive pull request number.");
+              }
+              prs = [Number(process.env.PR_NUMBER)];
+            } else if (process.env.GITHUB_EVENT_NAME === "push") {
+              prs = await pushPullRequests();
+            } else {
+              throw new Error("Synligt drafts on default-branch pushes and manual runs.");
+            }
+
+            if (!prs.length) {
+              await summary("No merged pull request was found in this push.");
+              return;
+            }
+            for (const number of prs) {
+              const pr = await github(`/pulls/${number}`);
+              if (!pr.merged_at || pr.base.ref !== base) {
+                await summary(`PR #${number} needs to be merged into the default branch.`);
+                continue;
+              }
+              const paths = await changedPaths(pr);
+              if (paths.length === 0) {
+                await summary(`Skipped PR #${number}. Its changed-file list is empty or incomplete.`);
+                continue;
+              }
+              const response = await fetch(`${endpoint}/v1/workflow/draft`, {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${await oidc()}`,
+                  "content-type": "application/json",
+                },
+                redirect: "error",
+                signal: AbortSignal.timeout(130_000),
+                body: JSON.stringify({
+                  repositoryId: String(repository.id),
+                  repositoryDescription: repository.description,
+                  defaultBranch: base,
+                  pullRequest: {
+                    number,
+                    title: pr.title,
+                    description: pr.body,
+                    mergedAt: pr.merged_at,
+                    baseBranch: pr.base.ref,
+                  },
+                  changedPaths: paths,
+                }),
+              });
+              const result = await response.json();
+              if (response.ok && result.status === "draft") {
+                const post = result.text.split(/\r?\n/).map((line) => `    ${line}`).join("\n");
+                await summary(`### Bluesky draft for [PR #${number}](https://github.com/${repository.full_name}/pull/${number})\n\n${post}`);
+                if (result.member) await summary(`${result.remaining} drafts left this month. [Review in Synligt](${endpoint}/account?repository_id=${repository.id}&draft=${number}).`);
+                if (!result.member && result.remaining > 0) await summary(`${result.remaining} free drafts left.`);
+                if (!result.member && result.remaining === 0) await summary(`[Sign up for more drafts](${endpoint}/signup?repository_id=${repository.id}).`);
+              } else if (response.ok && result.status === "skipped") {
+                await summary(`Skipped PR #${number}. The PR needs a shareable description of what changed and why it matters.`);
+              } else if (response.status === 403 && result.status === "signup_required") {
+                await summary(`You’ve used your three free drafts. [Sign up to continue](${endpoint}/signup?repository_id=${repository.id}).`);
+                break;
+              } else if (response.status === 429 && result.status === "monthly_limit") {
+                await summary("You’ve used your draft allowance for this month.");
+                break;
+              } else if (response.status === 409 && result.status === "pending") {
+                await summary(`A draft for PR #${number} is in progress. Rerun this workflow once it finishes.`);
+              } else {
+                throw new Error(`Synligt could not finish drafting (HTTP ${response.status}). Rerun the workflow to retry.`);
+              }
+            }
+          }
+
+          try {
+            await main();
+          } catch (error) {
+            console.error(error instanceof Error ? error.message : "Synligt could not draft this pull request.");
+            process.exitCode = 1;
+          }
+          NODE
