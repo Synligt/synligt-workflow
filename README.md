@@ -1,30 +1,25 @@
 # Synligt for GitHub Actions
 
-Turn a merged pull request into a Bluesky draft. Synligt supplies generation
-for the first three drafts per repository.
+Turn a merged pull request into a Bluesky draft.
 
-## Install
+## Quickstart
 
-Copy [`synligt.yml`](synligt.yml) to `.github/workflows/synligt.yml` on your
-repository's default branch. The file uses GitHub's built-in workflow identity
-and repository permissions.
+1. **Install.** Enable GitHub Actions and allow public reusable workflows. Copy
+   [`synligt.yml`](synligt.yml) to `.github/workflows/synligt.yml` on your default
+   branch. No API key is needed.
+2. **Run Synligt.** In your repository, go to **Actions → Synligt → Run workflow**
+   and enter the number of a pull request already merged into the default branch.
+   Choose one that explains what changed and why it matters to users. New merges
+   into the default branch can also create drafts automatically.
+3. **Find your draft.** Open the completed run and find your draft in **Summary**.
+   Select **Open in Bluesky** to edit it and post when ready.
 
-Open **Actions → Synligt → Run workflow** and enter the number of a meaningful
-pull request already merged into the default branch. You can also merge a new
-PR. Read and copy the draft from the workflow run summary.
-
-After three successful drafts, the summary links to GitHub sign-up. The
-repository owner or GitHub organization owner can sign up to continue the
-pilot. Rerunning a workflow for a PR with a saved draft returns that draft.
+Each repository gets three free drafts. To get more, the repository owner or an
+owner of its GitHub organization can use the sign-up link in the run summary.
 
 ## What Synligt reads
 
-The workflow sends repository context and merged PR titles, descriptions, and
-changed file paths to Synligt. Synligt screens this evidence and sends the
-project context and screened PR text to Anthropic. The generated post appears
-in the GitHub Actions run summary, which follows the repository's visibility.
-GitHub Actions must be enabled for the repository and permitted to call the
-public reusable workflow.
-
-A good PR description explains what changed and why it matters to users.
-Routine maintenance and PRs that lack shareable evidence are skipped.
+Synligt reads repository context, merged PR titles and descriptions, and changed
+file paths. It sends project context and screened PR titles and descriptions to
+Anthropic. Drafts from public repositories appear in public run summaries. Keep
+sensitive details out of PR titles and descriptions.
