@@ -33,6 +33,16 @@ jobs:
           const base = repository.default_branch;
           const api = `https://api.github.com/repos/${repository.full_name}`;
           const isSha = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+          const skipReasons = {
+            pr_not_merged: "The PR needs to be merged into the default branch.",
+            invalid_pr_evidence: "GitHub returned invalid pull request details.",
+            incomplete_files: "Its changed-file list is empty or incomplete.",
+            invalid_project_context: "The repository name or description could not be used as project context.",
+            routine_maintenance: "Synligt classified the PR title as routine maintenance.",
+            missing_summary: "Add a shareable description of what changed and why it matters.",
+            sharing_exclusion: "The PR matched a sharing exclusion.",
+            unsafe_to_share: "The repository or PR includes details that are unsafe to share in a public draft.",
+          };
 
           class WorkflowFailure extends Error {}
 
@@ -162,7 +172,10 @@ jobs:
                 if (!result.member && result.remaining > 0) await summary(`${result.remaining} free drafts left.`);
                 if (!result.member && result.remaining === 0) await summary(`[Sign up for more drafts](${signupUrl}).`);
               } else if (response.ok && result.status === "skipped") {
-                await summary(`Skipped PR #${number}. The PR needs a shareable description of what changed and why it matters.`);
+                const reason = typeof result.reason === "string" && Object.hasOwn(skipReasons, result.reason)
+                  ? skipReasons[result.reason]
+                  : "Synligt found no eligible evidence for a public draft.";
+                await summary(`Skipped PR #${number}. ${reason}`);
               } else if (response.status === 403 && result.status === "signup_required") {
                 await summary(`You’ve used your three free drafts. [Sign up to continue](${signupUrl}).`);
                 break;
@@ -170,7 +183,11 @@ jobs:
                 await summary("You’ve used your draft allowance for this month.");
                 break;
               } else if (response.status === 409 && result.status === "pending") {
-                await summary(`A draft for PR #${number} is in progress. Rerun this workflow once it finishes.`);
+                await summary(`Synligt couldn't complete the draft reservation for PR #${number}. Rerun this workflow in a few minutes.`);
+              } else if (response.status === 429 && result.status === "capacity") {
+                throw new WorkflowFailure(`No draft was created for PR #${number}. Synligt reached a daily generation limit. Rerun after midnight UTC.`);
+              } else if (response.status === 502 && result.status === "generation_failed") {
+                throw new WorkflowFailure(`Synligt couldn't generate a usable draft for PR #${number}. Rerun the workflow to retry.`);
               } else {
                 throw new WorkflowFailure(`Synligt could not finish drafting (HTTP ${response.status}). Rerun the workflow to retry.`);
               }
@@ -180,7 +197,9 @@ jobs:
           try {
             await main();
           } catch (error) {
-            console.error(error instanceof WorkflowFailure ? error.message : "Synligt could not draft this pull request. Rerun the workflow to retry.");
+            const message = error instanceof WorkflowFailure ? error.message : "Synligt could not draft this pull request. Rerun the workflow to retry.";
+            console.error(message);
             process.exitCode = 1;
+            await summary(message);
           }
           NODE

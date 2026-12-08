@@ -12,7 +12,8 @@ Turn a merged pull request into a Bluesky draft.
    Choose one that explains what changed and why it matters to users. New merges
    into the default branch can also create drafts automatically.
 3. **Find your draft.** Open the completed run and find your draft in **Summary**.
-   Select **Open in Bluesky** to edit it and post when ready.
+   Select **Open in Bluesky** to edit it and post when ready. If no draft was
+   created, check **Summary** for the reason.
 
 Each repository gets three free drafts. To get more, the repository owner or an
 owner of its GitHub organization can use the sign-up link in the run summary.
