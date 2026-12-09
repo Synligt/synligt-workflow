@@ -18,6 +18,14 @@ Turn a merged pull request into a Bluesky draft.
 Each repository gets three free drafts. To get more, the repository owner or an
 owner of its GitHub organization can use the sign-up link in the run summary.
 
+## Automatic publishing
+
+In the Synligt workspace, connect your Bluesky account and enable **Automatic
+publishing** for the repository. Eligible default-branch merges after opt-in
+publish to that account. The run summary links to the confirmed post or
+explains why the draft stayed in GitHub Actions. For an unconfirmed attempt,
+check Bluesky and rerun the original merge workflow.
+
 ## What Synligt reads
 
 Synligt reads repository context, merged PR titles and descriptions, and changed

@@ -18,7 +18,7 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
-      - name: Draft a Bluesky post
+      - name: Draft and optionally publish to Bluesky
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pull_request }}
@@ -42,6 +42,15 @@ jobs:
             missing_summary: "Add a shareable description of what changed and why it matters.",
             sharing_exclusion: "The PR matched a sharing exclusion.",
             unsafe_to_share: "The repository or PR includes details that are unsafe to share in a public draft.",
+          };
+          const publicationReasons = {
+            automatic_disabled: "Automatic publishing is off for this repository. Connect Bluesky and enable it in Synligt.",
+            before_opt_in: "This PR merged before automatic publishing was enabled.",
+            manual_run: "Manual runs prepare drafts. Automatic publishing runs after a default-branch merge.",
+            manual_approval: "The owner has already approved this draft in Synligt. Check its publication status there.",
+            different_account: "An earlier attempt used a different Bluesky account. Check that account for the post.",
+            connect_bluesky: "The linked Bluesky account is missing, disconnected, or no longer authorized. Reconnect it in Synligt.",
+            publication_unconfirmed: "Synligt couldn't confirm publication. Check Bluesky, then rerun the merge workflow to retry.",
           };
 
           class WorkflowFailure extends Error {}
@@ -140,11 +149,12 @@ jobs:
                   "content-type": "application/json",
                 },
                 redirect: "error",
-                signal: AbortSignal.timeout(130_000),
+                signal: AbortSignal.timeout(190_000),
                 body: JSON.stringify({
                   repositoryId: String(repository.id),
                   repositoryDescription: repository.description,
                   defaultBranch: base,
+                  publicationSummary: true,
                   pullRequest: {
                     number,
                     title: pr.title,
@@ -154,7 +164,10 @@ jobs:
                   },
                   changedPaths: paths,
                 }),
-              });
+              }).catch(() => undefined);
+              if (!response) {
+                throw new WorkflowFailure(`Synligt couldn't confirm the result for PR #${number}. Check Bluesky before rerunning.`);
+              }
               const result = (await response.json().catch(() => null)) ?? {};
               if (
                 response.ok &&
@@ -164,11 +177,34 @@ jobs:
                 Number.isSafeInteger(result.remaining) &&
                 result.remaining >= 0
               ) {
-                const post = result.text.split(/\r?\n/).map((line) => `    ${line}`).join("\n");
-                const composer = new URL("https://bsky.app/intent/compose");
-                composer.searchParams.set("text", result.text);
-                await summary(`### Bluesky draft for [PR #${number}](https://github.com/${repository.full_name}/pull/${number})\n\n${post}\n\n[Open in Bluesky](${composer})`);
-                if (result.member) await summary(`${result.remaining} drafts left this month. [Review in Synligt](${endpoint}/account?repository_id=${repository.id}&draft=${number}).`);
+                const prLink = `[PR #${number}](https://github.com/${repository.full_name}/pull/${number})`;
+                const publication = result.publication;
+                const confirmed = publication?.status === "published" &&
+                  typeof publication.url === "string" &&
+                  /^https:\/\/bsky\.app\/profile\/[a-z\d._:%-]+\/post\/[234567a-z]{13}$/i.test(publication.url);
+                if (confirmed) {
+                  await summary(`### Published to Bluesky for ${prLink}\n\n[View the confirmed post](${publication.url})`);
+                } else {
+                  const status = typeof publication?.status === "string" && Object.hasOwn(publicationReasons, publication.status)
+                    ? publication.status
+                    : publication ? "publication_unconfirmed" : undefined;
+                  const post = result.text.split(/\r?\n/).map((line) => `    ${line}`).join("\n");
+                  const details = [];
+                  if (status) details.push(publicationReasons[status]);
+                  if (publication?.attempted === true) {
+                    details.push("An earlier attempt may have posted. Check Bluesky before retrying.");
+                  }
+                  if (publication?.attempted !== true && !["publication_unconfirmed", "different_account", "manual_approval"].includes(status)) {
+                    const composer = new URL("https://bsky.app/intent/compose");
+                    composer.searchParams.set("text", result.text);
+                    details.push(`[Open in Bluesky](${composer})`);
+                  }
+                  await summary(`### Bluesky draft for ${prLink}\n\n${post}\n\n${details.join("\n\n")}`);
+                }
+                if (result.member) {
+                  const label = confirmed ? "Open in Synligt" : "Review in Synligt";
+                  await summary(`${result.remaining} drafts left this month. [${label}](${endpoint}/account?repository_id=${repository.id}&draft=${number}).`);
+                }
                 if (!result.member && result.remaining > 0) await summary(`${result.remaining} free drafts left.`);
                 if (!result.member && result.remaining === 0) await summary(`[Sign up for more drafts](${signupUrl}).`);
               } else if (response.ok && result.status === "skipped") {
