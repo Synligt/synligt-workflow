@@ -44,7 +44,7 @@ jobs:
             unsafe_to_share: "The repository or PR includes details that are unsafe to share in a public draft.",
           };
           const publicationReasons = {
-            automatic_disabled: "Automatic publishing is off for this repository. Connect Bluesky and enable it in Synligt.",
+            automatic_disabled: "Automatic publishing is off for this repository.",
             before_opt_in: "This PR merged before automatic publishing was enabled.",
             manual_run: "Manual runs prepare drafts. Automatic publishing runs after a default-branch merge.",
             manual_approval: "The owner has already approved this draft in Synligt. Check its publication status there.",
@@ -178,6 +178,8 @@ jobs:
                 result.remaining >= 0
               ) {
                 const prLink = `[PR #${number}](https://github.com/${repository.full_name}/pull/${number})`;
+                const draftQuery = `repository_id=${repository.id}&draft=${number}`;
+                const workspaceUrl = `${endpoint}/account?${draftQuery}`;
                 const publication = result.publication;
                 const confirmed = publication?.status === "published" &&
                   typeof publication.url === "string" &&
@@ -194,7 +196,15 @@ jobs:
                   if (publication?.attempted === true) {
                     details.push("An earlier attempt may have posted. Check Bluesky before retrying.");
                   }
-                  if (publication?.attempted !== true && !["publication_unconfirmed", "different_account", "manual_approval"].includes(status)) {
+                  const canPublishManually = publication?.attempted !== true &&
+                    !["publication_unconfirmed", "different_account", "manual_approval"].includes(status);
+                  if (result.member) {
+                    const label = canPublishManually ? "Review and publish in Synligt" : "Check publication in Synligt";
+                    details.push(`[${label}](${workspaceUrl})`);
+                  } else {
+                    details.push(`[Sign up to review and publish in Synligt](${endpoint}/signup?${draftQuery})`);
+                  }
+                  if (canPublishManually) {
                     const composer = new URL("https://bsky.app/intent/compose");
                     composer.searchParams.set("text", result.text);
                     details.push(`[Open in Bluesky](${composer})`);
@@ -202,11 +212,10 @@ jobs:
                   await summary(`### Bluesky draft for ${prLink}\n\n${post}\n\n${details.join("\n\n")}`);
                 }
                 if (result.member) {
-                  const label = confirmed ? "Open in Synligt" : "Review in Synligt";
-                  await summary(`${result.remaining} drafts left this month. [${label}](${endpoint}/account?repository_id=${repository.id}&draft=${number}).`);
+                  await summary(`${result.remaining} drafts left this month.${confirmed ? ` [Open in Synligt](${workspaceUrl}).` : ""}`);
                 }
                 if (!result.member && result.remaining > 0) await summary(`${result.remaining} free drafts left.`);
-                if (!result.member && result.remaining === 0) await summary(`[Sign up for more drafts](${signupUrl}).`);
+                if (!result.member && result.remaining === 0) await summary("You’ve used your three free drafts.");
               } else if (response.ok && result.status === "skipped") {
                 const reason = typeof result.reason === "string" && Object.hasOwn(skipReasons, result.reason)
                   ? skipReasons[result.reason]

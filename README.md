@@ -11,9 +11,12 @@ Turn a merged pull request into a Bluesky draft.
    and enter the number of a pull request already merged into the default branch.
    Choose one that explains what changed and why it matters to users. New merges
    into the default branch can also create drafts automatically.
-3. **Find your draft.** Open the completed run and find your draft in **Summary**.
-   Select **Open in Bluesky** to edit it and post when ready. If no draft was
-   created, check **Summary** for the reason.
+3. **Review and publish.** Open the completed run’s **Summary** and select
+   **Review and publish in Synligt**. On a free draft, choose **Sign up to review
+   and publish in Synligt** and sign in as the repository owner. The editor opens
+   with that PR’s draft already filled in. Connect Bluesky if prompted, make any
+   edits, and select **Approve and publish**. **Open in Bluesky** also opens the
+   draft in Bluesky’s composer. If no draft was created, the summary explains why.
 
 Each repository gets three free drafts. To get more, the repository owner or an
 owner of its GitHub organization can use the sign-up link in the run summary.
